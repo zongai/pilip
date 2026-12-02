@@ -37,6 +37,48 @@ class SubDetailController
     queryData();
   }
 
+
+  @override
+  bool customHandleResponse(bool isRefresh, Success<SubDetailData> response) {
+    subInfo = response.response.info;
+    var medias = response.response.medias;
+    if (medias == null) {
+      isEnd = true;
+      if (isRefresh) loadingState.value = const Success(null);
+      return true;
+    }
+    if (Pref.hideFavByKeywords) {
+      medias = [
+        for (final e in medias)
+          if (!Pref.shouldHideByKeyword(e.title)) e,
+      ];
+    }
+    String keyOf(SubDetailItemModel e) =>
+        (e.bvid != null && e.bvid!.isNotEmpty) ? e.bvid! : 'id:${e.id}';
+
+    if (isRefresh) {
+      final seen = <String>{};
+      final list = <SubDetailItemModel>[
+        for (final e in medias)
+          if (seen.add(keyOf(e))) e,
+      ];
+      checkIsEnd(list.length);
+      if (list.isEmpty) isEnd = true;
+      loadingState.value = Success(list);
+    } else if (loadingState.value case Success(:final response)) {
+      final list = response ?? <SubDetailItemModel>[];
+      final seen = {for (final e in list) keyOf(e)};
+      for (final e in medias) {
+        if (seen.add(keyOf(e))) list.add(e);
+      }
+      checkIsEnd(list.length);
+      loadingState
+        ..value = Success(list)
+        ..refresh();
+    }
+    return true;
+  }
+
   @override
   List<SubDetailItemModel>? getDataList(SubDetailData response) {
     subInfo = response.info;

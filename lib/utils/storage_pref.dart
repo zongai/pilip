@@ -787,6 +787,31 @@ abstract final class Pref {
   static set localHistory(List<Map> list) =>
       _localCache.put(LocalCacheKey.localHistory, list);
 
+  static bool _historyMatch(Map e, {int? aid, String? bvid}) {
+    final eb = e['bvid']?.toString();
+    final ea = e['aid'];
+    if (bvid != null && bvid.isNotEmpty && eb != null && eb.isNotEmpty) {
+      if (eb == bvid) return true;
+    }
+    if (aid != null && ea != null) {
+      if (ea == aid || ea.toString() == '$aid') return true;
+    }
+    return false;
+  }
+
+  static int _asProgress(dynamic pv) {
+    if (pv is int) return pv;
+    if (pv is num) return pv.toInt();
+    return int.tryParse('$pv') ?? 0;
+  }
+
+  /// 进度优劣：已看完(-1) > 更大秒数 > 更小秒数
+  static int _pickBetterProgress(int a, int b) {
+    if (a < 0) return a;
+    if (b < 0) return b;
+    return a >= b ? a : b;
+  }
+
   static void addLocalHistory({
     int? aid,
     String? bvid,
@@ -800,51 +825,45 @@ abstract final class Pref {
   }) {
     if ((bvid == null || bvid.isEmpty) && aid == null) return;
     final list = List<Map>.from(localHistory);
-    final key = bvid ?? 'av$aid';
     Map? prev;
     for (final e in list) {
-      if ((e['bvid'] ?? 'av${e['aid']}') == key) {
+      if (_historyMatch(e, aid: aid, bvid: bvid)) {
         prev = e;
         break;
       }
     }
-    list.removeWhere((e) => (e['bvid'] ?? 'av${e['aid']}') == key);
+    // 同时清掉 bvid / aid 两种键的重复项
+    list.removeWhere((e) => _historyMatch(e, aid: aid, bvid: bvid));
 
     int prog = progress ?? 0;
     int dur = duration ?? 0;
-    // 已看完不可被「刚打开/未完成进度」降级覆盖
     if (prev != null) {
-      final oldProg = prev['progress'];
-      final oldDur = prev['duration'];
-      int oldP = 0;
-      if (oldProg is int) {
-        oldP = oldProg;
-      } else if (oldProg is num) {
-        oldP = oldProg.toInt();
-      }
-      if (oldP < 0 && prog >= 0) {
-        prog = -1;
-      }
+      final oldP = _asProgress(prev['progress']);
+      prog = _pickBetterProgress(oldP, prog);
       if (dur <= 0) {
+        final oldDur = prev['duration'];
         if (oldDur is int) {
           dur = oldDur;
         } else if (oldDur is num) {
           dur = oldDur.toInt();
         }
       }
-      // 保留更好进度（更大已看秒数）
-      if (prog >= 0 && oldP > prog) {
-        prog = oldP;
-      }
     }
-    // 无意义的 0 进度且无旧记录：不写入，避免「打开即已看」
+    // 无意义的 0 进度且无旧记录：不写入
     if (prev == null && prog == 0) {
       return;
     }
 
+    final aidVal = aid ?? (prev?['aid'] is int
+        ? prev!['aid'] as int
+        : int.tryParse('${prev?['aid']}'));
+    final bvidVal = (bvid != null && bvid.isNotEmpty)
+        ? bvid
+        : prev?['bvid']?.toString();
+
     list.insert(0, {
-      'aid': aid ?? prev?['aid'],
-      'bvid': bvid ?? prev?['bvid'],
+      'aid': aidVal,
+      'bvid': bvidVal,
       'cid': cid ?? prev?['cid'],
       'title': (title != null && title.isNotEmpty)
           ? title
@@ -860,8 +879,23 @@ abstract final class Pref {
       'duration': dur,
       'viewAt': DateTime.now().millisecondsSinceEpoch ~/ 1000,
     });
-    // 最多保留 500 条
+
+    // 已看完写入持久状态，避免历史被裁切后变回未看
+    if (prog < 0) {
+      _setWatchStatus('watched', aid: aidVal, bvid: bvidVal);
+    }
+
+    // 裁切前把将要丢掉的已看完写入 status
     if (list.length > 500) {
+      for (final e in list.sublist(500)) {
+        if (_asProgress(e['progress']) < 0) {
+          _setWatchStatus(
+            'watched',
+            aid: e['aid'] is int ? e['aid'] as int : int.tryParse('${e['aid']}'),
+            bvid: e['bvid']?.toString(),
+          );
+        }
+      }
       list.removeRange(500, list.length);
     }
     localHistory = list;
@@ -974,46 +1008,33 @@ abstract final class Pref {
       return null;
     }
 
-    // 3) 本地历史进度
-    Map? found;
+    // 3) 本地历史进度（同片可能有多条键，取最好进度）
+    int? bestProg;
+    int bestDur = duration ?? 0;
     for (final e in GlobalData().localHistoryList) {
-      final eb = e['bvid']?.toString();
-      final ea = e['aid'];
-      if (bvid != null && bvid.isNotEmpty && eb == bvid) {
-        found = e;
-        break;
+      if (!_historyMatch(e, aid: aid, bvid: bvid)) continue;
+      final prog = _asProgress(e['progress']);
+      if (bestProg == null) {
+        bestProg = prog;
+      } else {
+        bestProg = _pickBetterProgress(bestProg, prog);
       }
-      if (aid != null && ea != null && (ea == aid || ea.toString() == '$aid')) {
-        found = e;
-        break;
+      final dv = e['duration'];
+      if (bestDur <= 0) {
+        if (dv is int) {
+          bestDur = dv;
+        } else if (dv is num) {
+          bestDur = dv.toInt();
+        }
       }
     }
-    if (found != null) {
-      int prog = 0;
-      final pv = found['progress'];
-      if (pv is int) {
-        prog = pv;
-      } else if (pv is num) {
-        prog = pv.toInt();
-      } else {
-        prog = int.tryParse('$pv') ?? 0;
-      }
-      if (prog < 0) return -1;
-      int dur = duration ?? 0;
-      final dv = found['duration'];
-      if (dv is int) {
-        dur = dv;
-      } else if (dv is num) {
-        dur = dv.toInt();
-      } else {
-        final parsed = int.tryParse('$dv');
-        if (parsed != null) dur = parsed;
-      }
-      if (prog == 0) return 0;
-      if (dur > 0 && prog >= (dur * 0.95).floor()) {
+    if (bestProg != null) {
+      if (bestProg < 0) return -1;
+      if (bestProg == 0) return 0;
+      if (bestDur > 0 && bestProg >= (bestDur * 0.95).floor()) {
         return -1;
       }
-      return prog;
+      return bestProg;
     }
 
     // 4) 短视频默认已看
@@ -1165,30 +1186,86 @@ abstract final class Pref {
   }
 
   static void mergeLocalHistory(List<Map> incoming) {
-    final map = <String, Map>{};
+    // 统一按视频归并，避免 bvid / av{aid} 分裂；进度取优，禁止差进度覆盖已看完
+    final byBvid = <String, Map>{};
+    final byAid = <String, Map>{};
+
+    void indexPut(Map e) {
+      final b = e['bvid']?.toString();
+      final a = e['aid'];
+      final aidKey = a == null ? null : '$a';
+      Map? prev;
+      if (b != null && b.isNotEmpty) prev = byBvid[b];
+      if (prev == null && aidKey != null) prev = byAid[aidKey];
+
+      if (prev == null) {
+        final m = Map<String, dynamic>.from(e);
+        if (b != null && b.isNotEmpty) byBvid[b] = m;
+        if (aidKey != null) byAid[aidKey] = m;
+        return;
+      }
+      final merged = Map<String, dynamic>.from(prev);
+      // 先铺旧再铺新字段，但 progress 单独取优
+      final newProg = _asProgress(e['progress']);
+      final oldProg = _asProgress(prev['progress']);
+      for (final entry in e.entries) {
+        if (entry.key == 'progress') continue;
+        if (entry.value != null && '${entry.value}'.isNotEmpty) {
+          merged[entry.key] = entry.value;
+        }
+      }
+      merged['progress'] = _pickBetterProgress(oldProg, newProg);
+      if (merged['progress'] is int && (merged['progress'] as int) < 0) {
+        _setWatchStatus(
+          'watched',
+          aid: merged['aid'] is int
+              ? merged['aid'] as int
+              : int.tryParse('${merged['aid']}'),
+          bvid: merged['bvid']?.toString(),
+        );
+      }
+      final nb = merged['bvid']?.toString();
+      final na = merged['aid'];
+      if (nb != null && nb.isNotEmpty) byBvid[nb] = merged;
+      if (na != null) byAid['$na'] = merged;
+    }
+
     for (final e in localHistory) {
-      final key = e['bvid'] as String? ?? 'av${e['aid']}';
-      map[key] = e;
+      indexPut(Map<String, dynamic>.from(e));
     }
     for (final e in incoming) {
-      final key = e['bvid'] as String? ?? 'av${e['aid']}';
-      if (key == 'avnull' || key == 'av') continue;
-      map[key] = {
-        ...?map[key],
-        ...e,
-      };
+      final b = e['bvid']?.toString();
+      final a = e['aid'];
+      if ((b == null || b.isEmpty) && a == null) continue;
+      indexPut(Map<String, dynamic>.from(e));
     }
-    // 新导入优先靠前
+
     final ordered = <Map>[];
     final seen = <String>{};
-    for (final e in incoming) {
-      final key = e['bvid'] as String? ?? 'av${e['aid']}';
-      if (key == 'avnull' || key == 'av' || !seen.add(key)) continue;
-      ordered.add(map[key]!);
+    void addUnique(Map e) {
+      final b = e['bvid']?.toString();
+      final a = e['aid'];
+      if (b != null && b.isNotEmpty) {
+        if (!seen.add(b)) return;
+        if (a != null) seen.add('aid:$a');
+      } else if (a != null) {
+        if (!seen.add('aid:$a')) return;
+      } else {
+        return;
+      }
+      ordered.add(e);
     }
-    for (final e in localHistory) {
-      final key = e['bvid'] as String? ?? 'av${e['aid']}';
-      if (seen.add(key)) ordered.add(e);
+
+    for (final e in incoming) {
+      final b = e['bvid']?.toString();
+      final a = e['aid'];
+      Map? m;
+      if (b != null && b.isNotEmpty) m = byBvid[b];
+      m ??= a != null ? byAid['$a'] : null;
+      if (m != null) addUnique(m);
+    }
+    for (final m in {...byBvid.values, ...byAid.values}) {
+      addUnique(m);
     }
     replaceLocalHistory(ordered);
   }

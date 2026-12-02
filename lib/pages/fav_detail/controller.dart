@@ -148,12 +148,56 @@ class FavDetailController
 
   @override
   bool customHandleResponse(bool isRefresh, Success<FavDetailData> response) {
+    final data = response.response;
     if (isRefresh) {
-      FavDetailData data = response.response;
       folderInfo.value = data.info!;
       _isOwner.value = data.info?.mid == account.mid;
     }
-    return false;
+    var medias = data.medias;
+    if (medias == null) {
+      isEnd = true;
+      if (isRefresh) loadingState.value = const Success(null);
+      return true;
+    }
+    if (Pref.hideFavByKeywords) {
+      medias = [
+        for (final e in medias)
+          if (!Pref.shouldHideByKeyword(e.title)) e,
+      ];
+    }
+    if (pageDesc) {
+      if (page == 1) isEnd = true;
+    } else if (data.hasMore == false) {
+      isEnd = true;
+    }
+
+    String keyOf(FavDetailItemModel e) {
+      final b = e.bvid;
+      if (b != null && b.isNotEmpty) return b;
+      return 'id:${e.id}';
+    }
+
+    if (isRefresh) {
+      final seen = <String>{};
+      final list = <FavDetailItemModel>[
+        for (final e in medias)
+          if (seen.add(keyOf(e))) e,
+      ];
+      checkIsEnd(list.length);
+      if (list.isEmpty) isEnd = true;
+      loadingState.value = Success(list);
+    } else if (loadingState.value case Success(:final response)) {
+      final list = response ?? <FavDetailItemModel>[];
+      final seen = {for (final e in list) keyOf(e)};
+      for (final e in medias) {
+        if (seen.add(keyOf(e))) list.add(e);
+      }
+      checkIsEnd(list.length);
+      loadingState
+        ..value = Success(list)
+        ..refresh();
+    }
+    return true;
   }
 
   @override
