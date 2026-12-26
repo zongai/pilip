@@ -297,6 +297,7 @@ class _FavVideoCardHState extends State<FavVideoCardH> {
                     );
                   },
                 ),
+
               ),
               const SizedBox(width: 10),
               content(context, colorScheme, isOwner, watched),
