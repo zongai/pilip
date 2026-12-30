@@ -1,7 +1,7 @@
 import 'package:PiliPlus/utils/storage_pref.dart';
 
 class GlobalData {
-  int imgQuality = Pref.picQuality;
+  late int imgQuality = Pref.picQuality;
 
   num? coins;
 
@@ -11,7 +11,7 @@ class GlobalData {
     }
   }
 
-  Set<int> blackMids = Pref.blackMids;
+  late Set<int> blackMids = Pref.blackMids;
 
   List<Map> localFollowList = Pref.localFollows;
   List<Map> localSeasonList = Pref.localSeasons;
@@ -45,11 +45,12 @@ class GlobalData {
       else int.tryParse('${e['mediaId']}') ?? 0,
   }..remove(0);
 
-  bool dynamicsWaterfallFlow = Pref.dynamicsWaterfallFlow;
+  late bool dynamicsWaterfallFlow = Pref.dynamicsWaterfallFlow;
 
-  bool showMedal = Pref.showMedal;
 
-  bool horizontalScreen = Pref.horizontalScreen;
+  late bool showMedal = Pref.showMedal;
+
+  late bool horizontalScreen = Pref.horizontalScreen;
 
   // 私有构造函数
   GlobalData._();
